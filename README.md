@@ -121,7 +121,10 @@ app/                 # 核心模块
 
 ## 📧 联系与反馈
 
-如有问题或建议，欢迎反馈！您的反馈是我们改进的动力。
+- **官网**：www.muyangnet.cn（被查证 + 下载工具）
+- **私聊接单（主通道）**：PC 工具定制、爬虫定制均可。官网联系页 `https://www.muyangnet.cn/contact.html?from=lantransfer` 有企业微信二维码，加好友私聊，30 分钟免费聊需求。
+- **公众号**：沐阳网络干货
+- **邮箱（兜底）**：chenbingyi@muyangstudio.cn
 
 ## 📜 许可证
 

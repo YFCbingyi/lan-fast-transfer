@@ -1080,6 +1080,15 @@ class LanChatWindow(QMainWindow):
         """)
         scroll_layout.addWidget(privacy_text)
 
+        author_label = QLabel("关于作者")
+        author_label.setStyleSheet("color: #2d3436; font-size: 15px; font-weight: bold;")
+        scroll_layout.addWidget(author_label)
+
+        author_text = QLabel("由原平沐阳网络工作室开发 · www.muyangnet.cn")
+        author_text.setWordWrap(True)
+        author_text.setStyleSheet("color: #636e72; font-size: 13px; line-height: 1.6;")
+        scroll_layout.addWidget(author_text)
+
         disclaimer_label = QLabel("免责声明")
         disclaimer_label.setStyleSheet("color: #2d3436; font-size: 15px; font-weight: bold;")
         scroll_layout.addWidget(disclaimer_label)
@@ -1106,8 +1115,9 @@ class LanChatWindow(QMainWindow):
         scroll_layout.addWidget(contact_label)
 
         contact_text = QLabel(
-            "如有问题或建议，欢迎反馈！\n"
-            "您的反馈是我们改进的动力。"
+            "私聊接单：PC 工具定制、爬虫定制。加企业微信"
+            "（官网联系页 www.muyangnet.cn/contact.html?from=lantransfer 有二维码），30 分钟免费聊需求。\n"
+            "公众号「沐阳网络干货」；邮箱 chenbingyi@muyangstudio.cn（兜底）。"
         )
         contact_text.setWordWrap(True)
         contact_text.setStyleSheet("color: #636e72; font-size: 12px; line-height: 1.6;")

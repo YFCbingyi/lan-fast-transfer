@@ -132,6 +132,15 @@ PHONE_PAGE = """
             </div>
 
             <div class="about-section">
+                <div class="about-section-title">__ICON_INFO_SECTION__关于作者</div>
+                <div class="about-text">
+                    由原平沐阳网络工作室开发。官网 www.muyangnet.cn<br>
+                    手机上想转视频格式、转 GIF、压图片？微信搜「沐阳快处理工具箱」，免安装。<br>
+                    需要 PC 工具定制、爬虫定制？加企业微信私聊，官网联系页有二维码。
+                </div>
+            </div>
+
+            <div class="about-section">
                 <div class="about-section-title">__ICON_ALERT_SECTION__免责声明</div>
                 <div class="about-text disclaimer-box">
                     本软件为个人免费工具，仅供个人非商业用途使用。作者不对使用本软件造成的任何直接或间接损失负责。
