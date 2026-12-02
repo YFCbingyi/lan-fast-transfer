@@ -1115,9 +1115,9 @@ class LanChatWindow(QMainWindow):
         scroll_layout.addWidget(contact_label)
 
         contact_text = QLabel(
-            "私聊接单：PC 工具定制、爬虫定制。加企业微信"
+            "私聊接单：PC 工具定制、爬虫定制。加企业微信 \n"
             "（官网联系页 www.muyangnet.cn/contact.html?from=lantransfer 有二维码），30 分钟免费聊需求。\n"
-            "公众号「沐阳网络干货」；邮箱 chenbingyi@muyangstudio.cn（兜底）。"
+            "公众号「沐阳网络干货」；邮箱 chenbingyi@muyangstudio.cn。"
         )
         contact_text.setWordWrap(True)
         contact_text.setStyleSheet("color: #636e72; font-size: 12px; line-height: 1.6;")
