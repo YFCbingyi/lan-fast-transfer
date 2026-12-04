@@ -12,12 +12,13 @@ from PyQt5.QtWidgets import (
     QLabel, QTextEdit, QPushButton, QFileDialog, QDialog, QScrollArea,
     QListWidget, QListWidgetItem, QSplitter, QFrame, QComboBox
 )
-from PyQt5.QtCore import Qt, QEvent, QTimer, QSize, QUrl
+from PyQt5.QtCore import Qt, QEvent, QTimer, QUrl
 from PyQt5.QtGui import QPixmap, QColor, QFont, QTextDocument
 import qrcode
 from io import BytesIO
 
 from app.ui.theme import DESKTOP_QSS, COLORS, reduced_motion
+from app.ui.dpi import px, qsize, scale_px, window_geometry, dialog_size
 from app.ui.icons import (
     GlowButton, svg_icon, svg_pixmap, apply_theme, fade_widget, height_animation,
 )
@@ -25,10 +26,13 @@ from app import __version__
 from app import server as srv
 from app.signal import signal_emitter
 from app.config import save_config, load_config
-from app.utils import get_lan_ips, format_size
 from app.discovery import DeviceDiscovery
 from app.pc_client import PCClient
 from app.ui.device_selector import DeviceSelector
+from app.ui.history_dialog import HistoryDialog
+from app.ui.chat_display import ChatDisplay, IMAGE_ANCHOR_PREFIX
+from app.history import HistoryStore, MAX_CHAT_PER_DEVICE
+from app.utils import get_lan_ips, format_size, is_image_file
 
 
 class LanChatWindow(QMainWindow):
@@ -42,20 +46,22 @@ class LanChatWindow(QMainWindow):
         self._service_alive = True
         self._cancel_event = None
         self.setWindowTitle(f"局域网双向传输 v{__version__}")
-        self.setGeometry(100, 100, 820, 650)
-        self.setMinimumSize(680, 550)
+        x, y, w, h = window_geometry()
+        self.setGeometry(x, y, w, h)
+        self.setMinimumSize(px(680), px(550))
 
         # ---- 数据 ----
         self.devices = {}                        # key -> device_info
-        self.chat_history = {}                   # key -> list of dicts
+        self.history_store = HistoryStore()      # 本机历史记录（重启后仍可查看）
+        self.chat_history = self.history_store.chat_history()  # key -> list of dicts
         self.current_chat_key = None             # 当前选中的设备 key
         self._last_phone_key = None              # 最近收到手机消息的设备 key
         self._folder_queue = []                  # 拖拽发送：待串行发送的文件夹队列
         self._folder_queue_targets = None
         self._active_transfers = 0               # 当前后台传输线程数（串行队列用）
 
-        # ---- 全局样式：统一视觉令牌（桌面 QSS） ----
-        self.setStyleSheet(DESKTOP_QSS)
+        # ---- 全局样式：统一视觉令牌（桌面 QSS + 当前界面缩放） ----
+        self.setStyleSheet(scale_px(DESKTOP_QSS))
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -84,15 +90,15 @@ class LanChatWindow(QMainWindow):
         main_layout.addWidget(self.splitter)
 
         # ---- 底部页脚 ----
-        footer_label = QLabel(
+        footer_label = QLabel(scale_px(
             f'<div style="text-align: center; color: {COLORS["subtle"]}; '
             f'font-size: 10px; padding: 1px 0;">'
             '原平沐阳网络 · 开源实验室'
             '<span style="margin: 0 4px;">|</span>'
             '更多效率工具关注公众号：<span style="font-weight: 600;">「沐阳网络干货」</span>'
             '</div>'
-        )
-        footer_label.setFixedHeight(22)
+        ))
+        footer_label.setFixedHeight(px(22))
         footer_label.setStyleSheet(
             f"background-color: {COLORS['surface']}; border-top: 1px solid {COLORS['border']};"
         )
@@ -104,6 +110,7 @@ class LanChatWindow(QMainWindow):
         self.send_text_btn.clicked.connect(self.send_text)
         self.send_file_btn.clicked.connect(self.send_file)
         self.send_folder_btn.clicked.connect(self.send_folder)
+        self.history_btn.clicked.connect(self.show_history_dialog)
         # 拖拽发送：消息区穿透到主窗口统一处理；输入框拦截文件拖放（保留文字拖入）
         self.setAcceptDrops(True)
         self.chat_display.setAcceptDrops(False)
@@ -114,6 +121,7 @@ class LanChatWindow(QMainWindow):
         signal_emitter.received_text.connect(self.add_message)
         signal_emitter.phone_connected.connect(self._update_phone_status)
         signal_emitter.received_file.connect(self.handle_received_file)
+        signal_emitter.image_received.connect(self._on_image_received)
         signal_emitter.phone_sid_updated.connect(self.update_phone_sid)
         signal_emitter.phone_text_key.connect(self._on_phone_text_source)
         signal_emitter.device_connected.connect(self._on_device_connected)
@@ -134,7 +142,7 @@ class LanChatWindow(QMainWindow):
         # 传输进度 / 取消入口常驻状态栏，不占用聊天空间
         self.cancel_btn = QPushButton("取消传输")
         self.cancel_btn.setVisible(False)
-        self.cancel_btn.setFixedHeight(22)
+        self.cancel_btn.setFixedHeight(px(22))
         self.cancel_btn.clicked.connect(self._cancel_transfer)
         self.statusBar().addPermanentWidget(self.cancel_btn)
 
@@ -173,21 +181,21 @@ class LanChatWindow(QMainWindow):
             }
         """)
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(8, 10, 8, 10)
-        layout.setSpacing(8)
+        layout.setContentsMargins(px(8), px(10), px(8), px(10))
+        layout.setSpacing(px(8))
 
         # ---- 顶部：品牌 + 关于按钮（线性图标，不用 emoji 作结构图标） ----
         title_row = QHBoxLayout()
         brand_icon = QLabel()
         brand_icon.setPixmap(svg_pixmap('broadcast', 20, COLORS['primary']))
-        brand_icon.setFixedSize(20, 20)
+        brand_icon.setFixedSize(qsize(20))
         title_label = QLabel("局域网传输")
         title_label.setStyleSheet(f"font-size: 15px; font-weight: 600; color: {COLORS['text']};")
         about_btn = QPushButton()
         about_btn.setObjectName("iconOnly")
-        about_btn.setFixedSize(30, 30)
+        about_btn.setFixedSize(qsize(30))
         about_btn.setIcon(svg_icon('info', 17, COLORS['muted']))
-        about_btn.setIconSize(QSize(17, 17))
+        about_btn.setIconSize(qsize(17))
         about_btn.setToolTip("关于")
         about_btn.clicked.connect(self.show_about_dialog)
         title_row.addWidget(brand_icon)
@@ -209,7 +217,7 @@ class LanChatWindow(QMainWindow):
         self.server_info_toggle = GlowButton("服务器信息")
         self.server_info_toggle.setObjectName("secondary")
         self.server_info_toggle.setIcon(svg_icon('chevron_right', 14, COLORS['muted']))
-        self.server_info_toggle.setIconSize(QSize(14, 14))
+        self.server_info_toggle.setIconSize(qsize(14))
         self.server_info_toggle.setStyleSheet(
             "text-align: left; padding: 6px 10px; font-size: 12px;"
         )
@@ -225,7 +233,7 @@ class LanChatWindow(QMainWindow):
 
         self.qr_label = QLabel()
         self.qr_label.setAlignment(Qt.AlignCenter)
-        self.qr_label.setFixedHeight(100)
+        self.qr_label.setFixedHeight(px(100))
         info_layout.addWidget(self.qr_label)
 
         self.ip_label = QLabel()
@@ -262,7 +270,7 @@ class LanChatWindow(QMainWindow):
 
         self.change_path_btn = GlowButton("更改")
         self.change_path_btn.setObjectName("secondary")
-        self.change_path_btn.setFixedHeight(28)
+        self.change_path_btn.setFixedHeight(px(28))
         self.change_path_btn.clicked.connect(self.change_download_path)
 
         path_box_layout.addWidget(path_title)
@@ -296,14 +304,24 @@ class LanChatWindow(QMainWindow):
         panel.setObjectName("rightPanel")
         panel.setStyleSheet("QWidget#rightPanel { background-color: #ffffff; }")
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(8)
+        layout.setContentsMargins(px(12), px(10), px(12), px(10))
+        layout.setSpacing(px(8))
 
         # ---- 聊天标题 ----
+        header_row = QHBoxLayout()
+        header_row.setSpacing(px(8))
         self.chat_header = QLabel("请选择一个设备开始聊天")
         self.chat_header.setObjectName("chatHeader")
         self.chat_header.setAlignment(Qt.AlignCenter)
-        layout.addWidget(self.chat_header)
+        self.history_btn = GlowButton("历史记录")
+        self.history_btn.setObjectName("secondary")
+        self.history_btn.setIcon(svg_icon('history', 15, COLORS['primary']))
+        self.history_btn.setIconSize(qsize(15))
+        self.history_btn.setFixedHeight(px(30))
+        self.history_btn.setToolTip("查看本机保存的消息与文件传输记录")
+        header_row.addWidget(self.chat_header, 1)
+        header_row.addWidget(self.history_btn)
+        layout.addLayout(header_row)
 
         # 分隔线
         sep_right1 = QFrame()
@@ -312,9 +330,8 @@ class LanChatWindow(QMainWindow):
         layout.addWidget(sep_right1)
 
         # ---- 聊天消息显示区 ----
-        self.chat_display = QTextEdit()
+        self.chat_display = ChatDisplay()
         self.chat_display.setObjectName("chatDisplay")
-        self.chat_display.setReadOnly(True)
         self.chat_display.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         layout.addWidget(self.chat_display, 1)
 
@@ -331,26 +348,26 @@ class LanChatWindow(QMainWindow):
         input_layout.setSpacing(8)
 
         self.text_input = QTextEdit()
-        self.text_input.setMaximumHeight(60)
+        self.text_input.setMaximumHeight(px(60))
         self.text_input.setPlaceholderText("输入要发送的文字...")
 
         self.send_text_btn = GlowButton("发送")
         self.send_text_btn.setIcon(svg_icon('chat', 16, COLORS['on_primary']))
-        self.send_text_btn.setIconSize(QSize(16, 16))
+        self.send_text_btn.setIconSize(qsize(16))
 
         self.send_file_btn = GlowButton("文件")
         self.send_file_btn.setObjectName("primarySoft")
         self.send_file_btn.setIcon(svg_icon('file', 16, COLORS['primary']))
-        self.send_file_btn.setIconSize(QSize(16, 16))
+        self.send_file_btn.setIconSize(qsize(16))
 
         self.send_folder_btn = GlowButton("文件夹")
         self.send_folder_btn.setObjectName("accent")
         self.send_folder_btn.setIcon(svg_icon('folder', 16, COLORS['accent']))
-        self.send_folder_btn.setIconSize(QSize(16, 16))
+        self.send_folder_btn.setIconSize(qsize(16))
 
         # 按钮尺寸
         for btn in (self.send_text_btn, self.send_file_btn, self.send_folder_btn):
-            btn.setFixedHeight(38)
+            btn.setFixedHeight(px(38))
 
         input_layout.addWidget(self.text_input, 1)
         input_layout.addWidget(self.send_text_btn)
@@ -537,7 +554,7 @@ class LanChatWindow(QMainWindow):
             item.setForeground(QColor(COLORS['muted']))
             font = QFont()
             font.setBold(True)
-            font.setPointSize(9)
+            font.setPointSize(px(9))
             item.setFont(font)
             self.device_list.addItem(item)
 
@@ -689,21 +706,27 @@ class LanChatWindow(QMainWindow):
             QTextDocument.ImageResource, QUrl('lft://chat'),
             svg_pixmap('chat', 48, COLORS['primary'])
         )
-        self.chat_display.setHtml(
+        self.chat_display.setHtml(scale_px(
             '<div style="text-align: center; padding: 60px 20px;">'
-            '<div style="margin-bottom: 18px;"><img src="lft://chat" width="48" height="48"></div>'
+            f'<div style="margin-bottom: 18px;">'
+            f'<img src="lft://chat" width="{px(48)}" height="{px(48)}"></div>'
             f'<div style="font-size: 15px; color: {COLORS["muted"]};">'
             '请选择一个设备开始聊天</div>'
             f'<div style="font-size: 12px; color: {COLORS["subtle"]}; margin-top: 8px;">'
             '点击左侧设备列表中的设备查看聊天</div>'
             '</div>'
-        )
+        ))
 
     def _render_chat_history(self):
-        """根据 current_chat_key 渲染聊天历史"""
+        """根据 current_chat_key 渲染聊天历史（含内联图片）"""
         if self.current_chat_key is None:
             self._show_placeholder()
             return
+
+        # 每条渲染都换一份 QTextDocument，避免图片资源在多次切换会话后累积
+        document = QTextDocument(self.chat_display)
+        self.chat_display.setDocument(document)
+        self.chat_display.clear_image_paths()
 
         history = self.chat_history.get(self.current_chat_key, [])
         html_parts = []
@@ -711,26 +734,49 @@ class LanChatWindow(QMainWindow):
             html_parts.append(self._build_bubble_html(
                 entry['content'], entry['source'],
                 is_file=entry.get('is_file', False),
-                timestamp=entry.get('timestamp', '')
+                timestamp=entry.get('timestamp', ''),
+                document=document,
+                image_path=entry.get('image_path', '')
             ))
 
         full_html = "<html><body style='margin: 0; padding: 0;'>" + "".join(html_parts) + "</body></html>"
-        self.chat_display.setHtml(full_html)
+        document.setHtml(full_html)
         self.chat_display.verticalScrollBar().setValue(
             self.chat_display.verticalScrollBar().maximum()
         )
+
+    def _register_chat_image(self, document, path):
+        """把本地图片注册为富文本资源，返回 (锚点 key, src, 宽, 高)。"""
+        if not path or not document:
+            return None
+        path = os.path.abspath(path)
+        if not os.path.isfile(path):
+            return None
+        pixmap = QPixmap(path)
+        if pixmap.isNull():
+            return None
+
+        scaled = pixmap.scaled(px(260), px(200), Qt.KeepAspectRatio,
+                               Qt.SmoothTransformation)
+        resource_id = uuid.uuid4().hex[:8]
+        anchor_key = f'{IMAGE_ANCHOR_PREFIX}{resource_id}'
+        src = QUrl(f'lft://image/{resource_id}').toString()
+        document.addResource(QTextDocument.ImageResource, QUrl(src), scaled)
+        self.chat_display.register_image(anchor_key, path)
+        self.chat_display.register_image(src, path)
+        return anchor_key, src, scaled.width(), scaled.height()
 
     # ================================================================
     # 消息气泡
     # ================================================================
 
-    @staticmethod
-    def _build_bubble_html(content, source, is_file=False, timestamp=""):
+    def _build_bubble_html(self, content, source, is_file=False, timestamp="",
+                           document=None, image_path=''):
         """构造单条消息的 HTML 气泡（配色取自统一视觉令牌）"""
         safe = html.escape(str(content))  # 内容一律转义，防止对端注入 HTML
 
         if source == 'system':
-            return (
+            return scale_px(
                 f'<div style="text-align: center; margin: 6px 0;">'
                 f'<span style="font-size: 11px; color: {COLORS["subtle"]};">{safe}</span>'
                 f'</div>'
@@ -755,7 +801,16 @@ class LanChatWindow(QMainWindow):
             align = 'left'
             link_color = COLORS['primary']
 
-        if is_file:
+        image = self._register_chat_image(document, image_path) if image_path else None
+        if image:
+            anchor_key, src, width, height = image
+            inner = (
+                f'<a href="{anchor_key}" style="text-decoration: none;">'
+                f'<img src="{src}" width="{width}" height="{height}"></a>'
+                f'<div style="font-size: 10px; color: {COLORS["subtle"]};">{safe}</div>'
+                f'<div style="font-size: 9px; color: {COLORS["subtle"]};">长按图片可拖出复制</div>'
+            )
+        elif is_file:
             inner = (
                 '文件 · '
                 f'<a style="color: {link_color}; text-decoration: underline;" href="#">{safe}</a>'
@@ -776,7 +831,7 @@ class LanChatWindow(QMainWindow):
                 f'<div align="{align}" style="font-size: 10px; '
                 f'color: {COLORS["subtle"]}; margin-bottom: 6px;">{timestamp}</div>'
             )
-        return bubble
+        return scale_px(bubble)
 
     def _on_phone_text_source(self, key):
         """记录最近收到手机消息的设备 key"""
@@ -794,73 +849,95 @@ class LanChatWindow(QMainWindow):
                 return key
         return None
 
-    def add_message(self, content, source, is_file=False, source_key=''):
+    def add_message(self, content, source, is_file=False, source_key='',
+                    size=None, path='', image_path=''):
         """
-        添加消息到聊天历史。
+        添加消息到聊天历史，并同步写入本机历史记录。
 
-        扩展自原始签名 (self, content, source)，增加 is_file 参数。
         source 取值：'pc'（本机发送）、'remote_pc'（远程 PC 收到）、'phone'（手机收到）、'system'（系统消息）
-        is_file=True 时以文件气泡样式渲染。
+        is_file=True 时以文件气泡样式渲染；image_path 存在时内联显示图片。
         """
         now_str = datetime.now().strftime("%H:%M")
 
         if source == 'pc':
-            # 本机发送的消息 —— 存入当前聊天对象
-            if self.current_chat_key:
-                self._append_to_history(self.current_chat_key, content, source, is_file, now_str)
-                self._render_chat_history()
-            else:
-                # 未选设备时仍记录但暂不显示
-                if self.current_chat_key:
-                    self._append_to_history(self.current_chat_key, content, source, is_file, now_str)
+            # 指定来源 key 时精确落到对应设备（多目标发送），否则用当前会话
+            target_key = source_key if source_key in self.devices else self.current_chat_key
+            if target_key:
+                self._append_to_history(
+                    target_key, content, source, is_file, now_str,
+                    size=size, path=path, image_path=image_path)
+                if self.current_chat_key == target_key:
+                    self._render_chat_history()
 
         elif source == 'remote_pc':
             # 远程 PC 发来的消息 —— 优先用来源 IP 精确归属，避免主机名重名串台
             target_key = source_key if source_key in self.devices else self._find_pc_device_key(content)
             if target_key:
-                self._append_to_history(target_key, content, source, is_file, now_str)
+                self._append_to_history(
+                    target_key, content, source, is_file, now_str,
+                    size=size, path=path, image_path=image_path)
                 if self.current_chat_key == target_key:
                     self._render_chat_history()
             else:
                 # 找不到目标 PC 时回退到当前聊天对象
                 if self.current_chat_key:
-                    self._append_to_history(self.current_chat_key, content, source, is_file, now_str)
+                    self._append_to_history(
+                        self.current_chat_key, content, source, is_file, now_str,
+                        size=size, path=path, image_path=image_path)
                     self._render_chat_history()
 
         elif source == 'phone':
             # 来自手机的消息 —— 用稳定设备 key 归属，重连后仍进同一会话
-            target_key = getattr(self, '_last_phone_key', None)
+            target_key = source_key if source_key in self.devices else getattr(self, '_last_phone_key', None)
             if target_key and self.devices.get(target_key, {}).get('type') == 'phone':
-                self._append_to_history(target_key, content, source, is_file, now_str)
+                self._append_to_history(
+                    target_key, content, source, is_file, now_str,
+                    size=size, path=path, image_path=image_path)
                 if self.current_chat_key == target_key:
                     self._render_chat_history()
             else:
                 # 找不到来源时回退：存入所有手机（兼容旧事件流）
                 for key, info in self.devices.items():
                     if info['type'] == 'phone':
-                        self._append_to_history(key, content, source, is_file, now_str)
+                        self._append_to_history(
+                            key, content, source, is_file, now_str,
+                            size=size, path=path, image_path=image_path)
                 if self.current_chat_key and self.devices.get(self.current_chat_key, {}).get('type') == 'phone':
                     self._render_chat_history()
 
         elif source == 'system':
             # 系统消息 —— 存入当前聊天对象（如果有）；否则存入所有设备
             if self.current_chat_key:
-                self._append_to_history(self.current_chat_key, content, source, is_file, now_str)
+                self._append_to_history(
+                    self.current_chat_key, content, source, is_file, now_str,
+                    size=size, path=path, image_path=image_path)
                 self._render_chat_history()
             else:
                 for key in self.devices:
-                    self._append_to_history(key, content, source, is_file, now_str)
+                    self._append_to_history(
+                        key, content, source, is_file, now_str,
+                        size=size, path=path, image_path=image_path)
 
-    def _append_to_history(self, key, content, source, is_file, timestamp):
-        """向指定设备的聊天历史追加一条消息"""
+    def _append_to_history(self, key, content, source, is_file, timestamp,
+                           size=None, path='', image_path=''):
+        """向指定设备的聊天历史追加一条消息，并写入本地历史记录。"""
         if key not in self.chat_history:
             self.chat_history[key] = []
         self.chat_history[key].append({
             'content': content,
             'source': source,
             'is_file': is_file,
-            'timestamp': timestamp
+            'timestamp': timestamp,
+            'image_path': image_path,
         })
+        if len(self.chat_history[key]) > MAX_CHAT_PER_DEVICE:
+            del self.chat_history[key][:-MAX_CHAT_PER_DEVICE]
+
+        self.history_store.add(
+            content, source,
+            device_key=key,
+            device_name=self.devices.get(key, {}).get('display_name', ''),
+            is_file=is_file, size=size, path=path, image_path=image_path)
 
     # ================================================================
     # 连接状态
@@ -868,8 +945,8 @@ class LanChatWindow(QMainWindow):
 
     def _refresh_status_label(self):
         """服务状态 + 移动设备连接数一起显示，服务异常时一眼可见。"""
-        ok_style = f"color: {COLORS['success']}; font-weight: 600; font-size: 11px;"
-        err_style = f"color: {COLORS['danger']}; font-weight: 600; font-size: 11px;"
+        ok_style = scale_px(f"color: {COLORS['success']}; font-weight: 600; font-size: 11px;")
+        err_style = scale_px(f"color: {COLORS['danger']}; font-weight: 600; font-size: 11px;")
         if not self._service_alive:
             self.status_label.setText("服务未运行，正在自动恢复")
             self.status_label.setStyleSheet(err_style)
@@ -960,7 +1037,7 @@ class LanChatWindow(QMainWindow):
         img.save(buffer, format='PNG')
         pixmap = QPixmap()
         pixmap.loadFromData(buffer.getvalue())
-        self.qr_label.setPixmap(pixmap.scaledToHeight(90, Qt.SmoothTransformation))
+        self.qr_label.setPixmap(pixmap.scaledToHeight(px(90), Qt.SmoothTransformation))
 
     # ================================================================
     # 关于对话框
@@ -969,11 +1046,13 @@ class LanChatWindow(QMainWindow):
     def show_about_dialog(self):
         dialog = QDialog(self)
         dialog.setWindowTitle("关于 局域网双向传输")
-        dialog.setFixedSize(450, 700)
+        dlg_w, dlg_h = dialog_size(450, 700, width_ratio=0.5, height_ratio=0.85)
+        dialog.resize(dlg_w, dlg_h)
+        dialog.setMinimumSize(min(dlg_w, px(360)), min(dlg_h, px(520)))
 
         layout = QVBoxLayout(dialog)
-        layout.setContentsMargins(20, 20, 20, 20)
-        layout.setSpacing(10)
+        layout.setContentsMargins(px(20), px(20), px(20), px(20))
+        layout.setSpacing(px(10))
 
         brand = QLabel()
         brand.setPixmap(svg_pixmap('broadcast', 28, COLORS['primary']))
@@ -1020,11 +1099,11 @@ class LanChatWindow(QMainWindow):
 
         scroll_content = QWidget()
         scroll_layout = QVBoxLayout(scroll_content)
-        scroll_layout.setContentsMargins(0, 10, 5, 10)
-        scroll_layout.setSpacing(12)
+        scroll_layout.setContentsMargins(0, px(10), px(5), px(10))
+        scroll_layout.setSpacing(px(12))
 
         line = QLabel()
-        line.setFixedHeight(1)
+        line.setFixedHeight(px(1))
         line.setStyleSheet("background-color: #dfe6e9; margin: 5px 0;")
         scroll_layout.addWidget(line)
 
@@ -1066,6 +1145,7 @@ class LanChatWindow(QMainWindow):
             "✓ 不上传任何数据到远程服务器\n"
             "✓ 不收集、不窃取用户隐私信息\n"
             "✓ 不监控、不记录用户剪贴板内容\n"
+            "✓ 聊天与传输记录仅保存在本机，可随时清空\n"
             "✓ 无后台运行、无隐蔽数据传输"
         )
         privacy_text.setWordWrap(True)
@@ -1127,7 +1207,7 @@ class LanChatWindow(QMainWindow):
         layout.addWidget(scroll_area)
 
         close_btn = QPushButton("关闭")
-        close_btn.setFixedHeight(40)
+        close_btn.setFixedHeight(px(40))
         close_btn.setStyleSheet("""
             QPushButton {
                 background-color: #6c5ce7;
@@ -1147,6 +1227,20 @@ class LanChatWindow(QMainWindow):
 
         apply_theme(dialog)
         dialog.exec_()
+
+    def show_history_dialog(self):
+        """打开历史记录窗口；双击在线设备记录可跳回对应会话。"""
+        dialog = HistoryDialog(self.history_store.recent_first(), self.devices, self)
+        result = dialog.exec_()
+        if dialog.is_cleared():
+            self.history_store.clear()
+            self.chat_history.clear()
+            self.current_chat_key = None
+            self._show_placeholder()
+            return
+        key = dialog.selected_device_key()
+        if result == QDialog.Accepted and key in self.devices:
+            self._switch_chat(key)
 
     # ================================================================
     # 下载路径
@@ -1172,11 +1266,30 @@ class LanChatWindow(QMainWindow):
 
     def handle_received_file(self, file_id, filename, source_sid=None):
         print(f"收到文件通知: file_id={file_id}, filename={filename}")
-        self.add_message(f"收到文件: {filename}", 'system')
-        import threading
-        threading.Thread(target=self.download_and_open_file, args=(file_id, filename), daemon=True).start()
+        is_image = is_image_file(filename)
+        if source_sid == 'pc':
+            source, source_key = 'remote_pc', ''
+        else:
+            source, source_key = 'phone', source_sid or ''
 
-    def download_and_open_file(self, file_id, filename):
+        if not is_image:
+            self.add_message(f"收到文件: {filename}", source, is_file=True,
+                             source_key=source_key)
+        # 图片落地成功后再发 image_received，避免在聊天区留下重复的“收到文件”气泡
+        import threading
+        threading.Thread(
+            target=self.download_and_open_file,
+            args=(file_id, filename, source_key, source, is_image),
+            daemon=True).start()
+
+    def _on_image_received(self, text, source, source_key, path):
+        """后台图片下载完成后，由信号切回 UI 线程渲染图片气泡。"""
+        size = os.path.getsize(path) if path and os.path.isfile(path) else None
+        self.add_message(text, source, is_file=True, source_key=source_key,
+                         size=size, path=path, image_path=path)
+
+    def download_and_open_file(self, file_id, filename, source_key='',
+                               source='phone', is_image=False):
         try:
             import requests
             download_url = f"http://127.0.0.1:{self.current_port}/get_file/{file_id}"
@@ -1225,7 +1338,11 @@ class LanChatWindow(QMainWindow):
 
             display_name = os.path.basename(save_path)
             print(f"文件下载成功: {save_path} ({os.path.getsize(save_path)} 字节)")
-            signal_emitter.received_text.emit(f"已下载: {display_name}", 'system')
+            if is_image:
+                signal_emitter.image_received.emit(
+                    f"收到图片: {display_name}", source, source_key, save_path)
+            else:
+                signal_emitter.received_text.emit(f"已下载: {display_name}", 'system')
         except Exception as e:
             print(f"下载文件出错: {e}")
             signal_emitter.received_text.emit(f"下载文件出错: {str(e)}", 'system')
@@ -1400,6 +1517,7 @@ class LanChatWindow(QMainWindow):
         jobs = []
         for file_path in file_paths:
             filename = os.path.basename(file_path)
+            file_size = os.path.getsize(file_path) if os.path.isfile(file_path) else None
             file_id = str(uuid.uuid4())[:8]
             srv.temp_downloads[file_id] = (filename, file_path)
             download_url = f"http://{self.lan_ip}:{self.current_port}/download/{file_id}"
@@ -1407,8 +1525,14 @@ class LanChatWindow(QMainWindow):
                 if self._emit_to_phone('file_download',
                                        {'url': download_url, 'filename': filename},
                                        device):
-                    self.add_message(f"已发送: {filename}", 'pc', is_file=True)
+                    self.add_message(
+                        f"已发送: {filename}", 'pc', is_file=True,
+                        size=file_size, path=file_path)
             if pc_client:
+                self.add_message(
+                    f"已发送: {filename}", 'pc', is_file=True,
+                    source_key=pc_devices[0].get('ip', ''),
+                    size=file_size, path=file_path)
                 jobs.append((file_path, pc_client, filename))
 
         if jobs:

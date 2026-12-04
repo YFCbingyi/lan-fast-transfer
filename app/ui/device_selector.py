@@ -5,6 +5,7 @@ from PyQt5.QtWidgets import (
 from PyQt5.QtCore import Qt, QTimer
 
 from app.ui.theme import COLORS
+from app.ui.dpi import px, qsize, dialog_size
 from app.ui.icons import (
     GlowButton, svg_pixmap, apply_theme, fade_widget,
 )
@@ -20,14 +21,16 @@ class DeviceSelector(QDialog):
         """
         super().__init__(parent)
         self.setWindowTitle("选择目标设备")
-        self.setFixedSize(380, 420)
+        dlg_w, dlg_h = dialog_size(380, 420, width_ratio=0.45, height_ratio=0.65)
+        self.resize(dlg_w, dlg_h)
+        self.setMinimumSize(min(dlg_w, px(320)), min(dlg_h, px(360)))
 
         self._checkboxes = {}       # key -> QCheckBox
         self._all_selected = False   # 是否点过"全选"
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(10)
+        layout.setContentsMargins(px(20), px(18), px(20), px(18))
+        layout.setSpacing(px(10))
 
         title = QLabel("选择要发送到的设备")
         title.setStyleSheet(f"color: {COLORS['text']}; font-size: 15px; font-weight: 600;")
@@ -47,8 +50,8 @@ class DeviceSelector(QDialog):
 
         scroll_content = QWidget()
         self._scroll_layout = QVBoxLayout(scroll_content)
-        self._scroll_layout.setContentsMargins(12, 10, 12, 10)
-        self._scroll_layout.setSpacing(6)
+        self._scroll_layout.setContentsMargins(px(12), px(10), px(12), px(10))
+        self._scroll_layout.setSpacing(px(6))
         self._scroll_layout.addStretch()
 
         # 按类型分组添加设备
@@ -90,7 +93,7 @@ class DeviceSelector(QDialog):
         self.cancel_btn.clicked.connect(self.reject)
 
         for btn in (self.select_all_btn, self.send_btn, self.cancel_btn):
-            btn.setFixedHeight(36)
+            btn.setFixedHeight(px(36))
 
         btn_layout.addWidget(self.select_all_btn)
         btn_layout.addWidget(self.send_btn)
@@ -117,12 +120,12 @@ class DeviceSelector(QDialog):
         """添加分组标题（线性图标 + 文本，不用 emoji 作结构图标）"""
         row = QWidget()
         row_layout = QHBoxLayout(row)
-        row_layout.setContentsMargins(0, 6, 0, 2)
-        row_layout.setSpacing(6)
+        row_layout.setContentsMargins(0, px(6), 0, px(2))
+        row_layout.setSpacing(px(6))
 
         icon_label = QLabel()
         icon_label.setPixmap(svg_pixmap(icon, 14, COLORS['muted']))
-        icon_label.setFixedSize(14, 14)
+        icon_label.setFixedSize(qsize(14))
 
         text_label = QLabel(text)
         text_label.setObjectName("sectionTitle")

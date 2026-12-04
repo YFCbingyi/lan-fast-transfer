@@ -1,4 +1,12 @@
+import os
 import socket
+
+IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp'}
+
+
+def is_image_file(filename):
+    """按扩展名判断是否为可在聊天区内联显示的图片。"""
+    return os.path.splitext(str(filename or ''))[1].lower() in IMAGE_EXTENSIONS
 
 def _lan_ip_priority(ip):
     """IP 优先级：192.168. > 10. > 172.16-31. > 其他"""

@@ -98,6 +98,7 @@ ICON_PATHS = {
     'mail': '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
     'alert': '<path d="M12 3 2 20h20z"/><path d="M12 9v5M12 17h.01"/>',
     'server': '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/>',
+    'history': '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2M12 3v2M21 12h-2"/>',
 }
 
 
@@ -230,6 +231,23 @@ QListWidget {
 QListWidget::item { padding: 8px 10px; border-radius: 6px; margin: 1px 2px; }
 QListWidget::item:hover { background-color: $primary_soft; color: $text; }
 QListWidget::item:selected { background-color: $primary; color: $on_primary; }
+QTableWidget {
+    background-color: $surface;
+    color: $text;
+    border: 1px solid $border;
+    border-radius: 8px;
+    gridline-color: $border;
+}
+QTableWidget::item { padding: 6px 8px; }
+QTableWidget::item:selected { background-color: $primary_soft; color: $text; }
+QHeaderView::section {
+    background-color: $surface_alt;
+    color: $muted;
+    border: none;
+    border-bottom: 1px solid $border;
+    padding: 7px 8px;
+    font-weight: 600;
+}
 QComboBox {
     background-color: $surface;
     color: $text;

@@ -11,7 +11,8 @@ def _config_dir():
     return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-CONFIG_FILE = os.path.join(_config_dir(), 'config.json')
+CONFIG_DIR = _config_dir()
+CONFIG_FILE = os.path.join(CONFIG_DIR, 'config.json')
 DEFAULT_DOWNLOAD_FOLDER = os.path.join(os.path.expanduser("~"), "LanChatDownloads")
 
 

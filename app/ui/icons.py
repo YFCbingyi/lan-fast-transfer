@@ -15,12 +15,14 @@ from app.ui.theme import (
     svg, COLORS, ANIM_FAST_MS, ANIM_BASE_MS,
     reduced_motion, normalize_style_sheet,
 )
+from app.ui.dpi import px, scale_px
 
 
 def svg_pixmap(name, size=18, color=None):
     """把统一令牌里的 SVG 路径渲染成 QPixmap。"""
     if QSvgRenderer is None:
         return QPixmap()
+    size = px(size)
     renderer = QSvgRenderer(QByteArray(svg(name, size, color or COLORS['primary']).encode('utf-8')))
     pixmap = QPixmap(size, size)
     pixmap.fill(Qt.transparent)
@@ -107,7 +109,7 @@ def height_animation(widget, start, end, duration=ANIM_BASE_MS):
 
 
 def apply_theme(root):
-    """把一棵控件树上的历史内联 QSS 归一化到当前视觉令牌。"""
+    """归一化历史内联 QSS，并把其中的 px 尺寸切换到当前界面缩放。"""
     if root is None:
         return
     for widget in root.findChildren(QWidget):
@@ -115,5 +117,8 @@ def apply_theme(root):
         if not sheet:
             continue
         normalized = normalize_style_sheet(sheet)
+        if not widget.property('_lft_ui_scaled'):
+            normalized = scale_px(normalized)
+            widget.setProperty('_lft_ui_scaled', True)
         if normalized != sheet:
             widget.setStyleSheet(normalized)

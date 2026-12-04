@@ -5,6 +5,7 @@ import argparse
 
 from app.config import load_config, save_config, DEFAULT_DOWNLOAD_FOLDER
 from app.server import start_flask
+from app.ui.dpi import enable_high_dpi, init_ui_scale
 from app.ui.main_window import LanChatWindow
 
 if __name__ == '__main__':
@@ -32,7 +33,9 @@ if __name__ == '__main__':
     from PyQt5.QtGui import QIcon
     from PyQt5.QtWidgets import QApplication
 
+    enable_high_dpi()
     qt_app = QApplication(sys.argv)
+    init_ui_scale(qt_app)
     icon_base = getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__)))
     qt_app.setWindowIcon(QIcon(os.path.join(icon_base, 'icon', 'icon.ico')))
     window = LanChatWindow(DOWNLOAD_FOLDER)

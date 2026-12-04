@@ -4,6 +4,7 @@ from PyQt5.QtCore import pyqtSignal, QObject
 class SignalEmitter(QObject):
     received_text = pyqtSignal(str, str)
     received_file = pyqtSignal(str, str, str)
+    image_received = pyqtSignal(str, str, str, str)  # (提示文字, source, source_key, 本地图片路径)
     phone_connected = pyqtSignal(bool)
     phone_sid_updated = pyqtSignal(str)
     device_connected = pyqtSignal(str, str, str, str, str)  # (设备 key, 类型, 显示名, 当前 sid, 来源 IP)
